@@ -151,11 +151,19 @@ def build_tile_layer(
     titiler_url: str | None = None,
     rescale_min: float | None = None,
     rescale_max: float | None = None,
+    tile_matrix_set: str | None = None,
 ) -> dict[str, Any]:
     """Build an MMGIS tile layer definition that streams a COG via TiTiler.
 
     Uses the /titiler/ proxy path so tiles are served through port 8502.
     Auto-fetches data stats for rescale range if not provided.
+
+    The tile matrix set MUST match the MMGIS mission's map projection, or the
+    layer silently fails to draw: the two grids disagree on how many tiles a
+    zoom level has, so every request but 0/0/0 is a 404 and the layer appears
+    simply absent rather than broken. EPSG:4326 missions need WorldCRS84Quad;
+    EPSG:3857 missions need WebMercatorQuad. Override with the
+    MMGIS_TILE_MATRIX_SET environment variable.
     """
     rcmes_external = os.environ.get("RCMES_EXTERNAL_URL", "http://localhost:8502")
     titiler_internal = os.environ.get("TITILER_INTERNAL_URL", "http://127.0.0.1:8080")
@@ -177,8 +185,11 @@ def build_tile_layer(
             rescale_min = rescale_min or 0
             rescale_max = rescale_max or 1
 
+    tms = tile_matrix_set or os.environ.get(
+        "MMGIS_TILE_MATRIX_SET", "WorldCRS84Quad"
+    )
     tile_url = (
-        f"{titiler_proxy}/cog/tiles/WebMercatorQuad/{{z}}/{{x}}/{{y}}.png"
+        f"{titiler_proxy}/cog/tiles/{tms}/{{z}}/{{x}}/{{y}}.png"
         f"?url={cog_url}&colormap_name={colormap}&rescale={rescale_min},{rescale_max}"
     )
     return {

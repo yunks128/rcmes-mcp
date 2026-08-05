@@ -17,7 +17,11 @@ logger = logging.getLogger("rcmes.tools.processing")
 
 from rcmes_mcp.server import mcp
 from rcmes_mcp.utils.session import session_manager
-from rcmes_mcp.utils.validation import validate_date_range, validate_lat_lon_bounds
+from rcmes_mcp.utils.validation import (
+    validate_baseline_coverage,
+    validate_date_range,
+    validate_lat_lon_bounds,
+)
 
 # Module-level cache for country polygons
 _country_polygons_gdf = None
@@ -458,6 +462,11 @@ def calculate_anomaly(
         return {"error": str(e)}
 
     try:
+        validate_baseline_coverage(ds, baseline_start, baseline_end, "dayofyear")
+    except ValueError as e:
+        return {"error": str(e)}
+
+    try:
         # Extract baseline period
         baseline = ds.sel(time=slice(baseline_start, baseline_end))
 
@@ -708,6 +717,11 @@ def calculate_standardized_anomaly(
         ds = session_manager.get(dataset_id)
         metadata = session_manager.get_metadata(dataset_id)
     except KeyError as e:
+        return {"error": str(e)}
+
+    try:
+        validate_baseline_coverage(ds, baseline_start, baseline_end, period, min_samples=2)
+    except ValueError as e:
         return {"error": str(e)}
 
     try:

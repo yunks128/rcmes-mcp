@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
+import numpy as np
 import xarray as xr
 
 # --- Constants ---
@@ -104,6 +105,102 @@ def validate_lat_lon_bounds(
     if lon_min >= lon_max:
         raise ValueError(
             f"lon_min ({lon_min}) must be less than lon_max ({lon_max})."
+        )
+
+
+def validate_baseline_coverage(
+    ds: xr.Dataset | xr.DataArray,
+    baseline_start: str,
+    baseline_end: str,
+    period: str = "dayofyear",
+    min_samples: int = 1,
+) -> None:
+    """Check that a baseline window can actually produce a climatology.
+
+    A baseline is validated for *format* elsewhere; this checks it against the
+    data that is loaded. Three ways it silently fails without this:
+
+      * No overlap at all — the climatology groupby raises deep inside xarray
+        with "dayofyear must not be empty", which reads as a library bug.
+      * Partial overlap — groups outside the baseline have no climatology, so
+        those timesteps come back NaN while the call reports success.
+      * Too few samples per group — a standard deviation over a single sample
+        is zero, gets masked away, and turns the whole field to NaN.
+
+    All three return a valid dataset id holding an unusable field, so a
+    downstream event detector reports "no events found" rather than an error.
+
+    min_samples=1 suits a plain mean climatology; pass 2 when a standard
+    deviation is taken over the groups.
+
+    Raises ValueError with the actual coverage and a concrete fix.
+    """
+    if "time" not in getattr(ds, "dims", ()) and "time" not in getattr(ds, "coords", ()):
+        return
+
+    times = ds["time"]
+    if times.size == 0:
+        raise ValueError("Dataset has no time steps; cannot compute a baseline.")
+
+    def _stamp(value) -> str:
+        return str(value)[:10]
+
+    cov_start, cov_end = _stamp(times.values[0]), _stamp(times.values[-1])
+    coverage = f"data covers {cov_start} to {cov_end}"
+
+    baseline = ds.sel(time=slice(baseline_start, baseline_end))
+    n_baseline = baseline.sizes.get("time", 0)
+    if n_baseline == 0:
+        # Deliberately does NOT suggest moving the baseline inside the loaded
+        # period. That silences the error and changes the science: departures
+        # from a future climate, not from the historical one.
+        raise ValueError(
+            f"Baseline {baseline_start} to {baseline_end} does not overlap the "
+            f"loaded data ({coverage}). Load data spanning the baseline — note "
+            f"1950-2014 is scenario 'historical' and 2015-2100 is an SSP "
+            f"scenario, so a historical baseline for future data is a separate "
+            f"load. Moving the baseline inside the loaded period is not "
+            f"equivalent: it measures departures from the future climate "
+            f"rather than from the historical one."
+        )
+
+    if period not in ("dayofyear", "month", "season"):
+        raise ValueError(
+            f"Invalid period '{period}'. Use: dayofyear, month, season."
+        )
+
+    have = getattr(baseline["time"].dt, period).values
+    need = getattr(times.dt, period).values
+    unique_have, counts = np.unique(have, return_counts=True)
+
+    # Day-of-year 366 exists only in leap years, so a perfectly good baseline
+    # of whole non-leap years would otherwise be rejected over Feb 29 alone.
+    # Exclude it from both checks; those few timesteps fall back to NaN, which
+    # is the conventional treatment and not worth blocking an analysis over.
+    if period == "dayofyear":
+        keep = unique_have != 366
+        unique_have, counts = unique_have[keep], counts[keep]
+        need = need[need != 366]
+
+    missing = sorted(set(np.unique(need).tolist()) - set(unique_have.tolist()))
+
+    if missing:
+        raise ValueError(
+            f"Baseline {baseline_start} to {baseline_end} covers only "
+            f"{len(unique_have)} of the {len(np.unique(need))} {period} groups "
+            f"present in the data, so {len(missing)} would have no climatology "
+            f"and return NaN (first missing: {missing[:5]}). "
+            f"Use a baseline spanning at least a full year within {coverage}."
+        )
+
+    thin = unique_have[counts < min_samples]
+    if thin.size:
+        raise ValueError(
+            f"Baseline {baseline_start} to {baseline_end} leaves {thin.size} "
+            f"{period} group(s) with fewer than {min_samples} samples "
+            f"(first: {thin[:5].tolist()}), which yields an undefined standard "
+            f"deviation and an all-NaN result. Use a longer baseline — at least "
+            f"{min_samples} years for a {period} climatology."
         )
 
 
