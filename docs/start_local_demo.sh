@@ -96,13 +96,18 @@ docker compose exec -T db psql -U "${DB_USER:-mmgis}" -d "${DB_NAME:-mmgis}" -c 
   >/dev/null 2>&1 && echo "    token ready" || echo "    could not provision token (is db up?)"
 
 echo "==> Seeding the MMGIS mission"
-python3 scripts/init_mmgis.py 2>/dev/null || \
-  echo "    (init_mmgis.py not applicable or already seeded — continuing)"
+# init_mmgis.py defaults MMGIS_URL to the bare origin, but MMGIS serves under
+# ROOT_PATH=/mmgis, so it 404s unless the prefix is supplied. It also uses
+# /configure/add, which requires SuperAdmin; /configure/upsert creates the
+# mission just as well with an ordinary admin token, and the basemap step below
+# performs that upsert. Run init for its other setup, ignoring the add failure.
+MMGIS_URL="$MMGIS" MMGIS_API_TOKEN="$TOKEN" python3 scripts/init_mmgis.py >/dev/null 2>&1 || true
 
 echo "==> Applying the NASA GIBS basemap"
 # Same fix as the remote host: the mission renders in EPSG:4326, so the basemap
 # must serve EPSG:4326 tiles. GIBS does; OpenStreetMap (Web Mercator) does not.
-MMGIS_EXTERNAL_URL="$MMGIS" MMGIS_MISSION=climate MMGIS_API_TOKEN=rcmes-dev-token \
+# Creates the mission if absent (upsert) and installs the GIBS basemap.
+MMGIS_EXTERNAL_URL="$MMGIS" MMGIS_MISSION=climate MMGIS_API_TOKEN="$TOKEN" \
   python3 docs/fix_mmgis_basemap.py || \
   echo "    basemap step failed — check that the mission exists, then re-run"
 

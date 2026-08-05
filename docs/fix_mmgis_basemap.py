@@ -74,6 +74,24 @@ def put_config(cfg: dict) -> dict:
     return data
 
 
+def _fresh_basemap_layers() -> list[dict]:
+    """Basemap layers for a mission that has none yet."""
+    base = {"type": "tile", "tileformat": "xyz", "opacity": 1,
+            "initialOpacity": 1, "minZoom": 0, "visibility": True}
+    return [
+        {**base, "name": "NASA Blue Marble", "url": BLUE_MARBLE,
+         "description": "NASA GIBS Blue Marble shaded relief and bathymetry "
+                        "(EPSG:4326)",
+         "uuid": "b1c2d3e4-0000-4000-8000-000000000000",
+         "maxNativeZoom": 8, "maxZoom": 12, "on": True},
+        {**base, "name": "NASA MODIS True Color", "url": MODIS,
+         "description": "NASA GIBS MODIS Terra corrected reflectance, true "
+                        "colour (EPSG:4326)",
+         "uuid": "b1c2d3e4-0000-4000-8000-000000000001",
+         "maxNativeZoom": 9, "maxZoom": 12, "on": False},
+    ]
+
+
 def build(cfg: dict) -> dict:
     cfg = json.loads(json.dumps(cfg))          # don't mutate the caller's copy
     cfg.setdefault("map", {})["projection"] = "EPSG:4326"
@@ -103,7 +121,8 @@ def build(cfg: dict) -> dict:
             layers.append(lyr)                  # keep everything else as-is
 
     if not replaced:
-        raise SystemExit("No OpenStreetMap/NASA basemap layer found to replace.")
+        # A mission seeded from scratch has no basemap layer yet; add ours.
+        layers[:0] = _fresh_basemap_layers()
     cfg["layers"] = layers
     return cfg
 
