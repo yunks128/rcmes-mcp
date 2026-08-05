@@ -53,7 +53,12 @@ app = FastAPI(
 )
 
 # Path to React build (web/dist after npm run build)
-STATIC_DIR = Path(__file__).parent.parent.parent / "web" / "dist"
+# Prefer the Vite build output when developing from a checkout; fall back to
+# the copy packaged inside the module, which is what ships in the Docker
+# image (web/ is not copied into it, so web/dist does not exist there).
+_WEB_DIST = Path(__file__).parent.parent.parent / "web" / "dist"
+_PACKAGED_STATIC = Path(__file__).parent / "static"
+STATIC_DIR = _WEB_DIST if (_WEB_DIST / "index.html").exists() else _PACKAGED_STATIC
 
 # Directory for persisted chat images (so they survive localStorage)
 IMAGES_DIR = Path(os.environ.get("RCMES_IMAGES_DIR", Path.home() / ".rcmes" / "images"))
@@ -1649,6 +1654,118 @@ def _sse_event(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, default=str)}\n\n"
 
 
+async def _execute_tool_streaming(tool_call_id: str, tool_name: str,
+                                 args: dict, out: dict):
+    """Run one chat tool, yielding SSE events as it goes.
+
+    Shared by the Azure and Gemini chat loops so the two backends cannot
+    drift in what the UI sees. The tool result is placed in out["result"]
+    rather than returned, because async generators cannot do both.
+    """
+    impl = _CHAT_TOOL_IMPLS.get(tool_name)
+    start_time = time.time()
+
+    if impl is None:
+        tool_result = {"error": f"Unknown tool: {tool_name}"}
+        yield _sse_event("tool_error", {
+            "tool_call_id": tool_call_id,
+            "tool_name": tool_name,
+            "error": tool_result["error"],
+            "duration_ms": 0,
+        })
+    else:
+        try:
+            # Run ALL tools with progress streaming support.
+            # Tools that call the thread-local progress_callback
+            # will have their updates streamed to the UI in real time.
+            from rcmes_mcp.tools.data_access import _thread_local as _da_tl
+            loop = asyncio.get_running_loop()
+            progress_queue: asyncio.Queue = asyncio.Queue()
+
+            def _progress_cb(completed: int, total: int, detail: str):
+                loop.call_soon_threadsafe(
+                    progress_queue.put_nowait,
+                    {"completed": completed, "total": total, "detail": detail},
+                )
+
+            def _run_with_progress():
+                _da_tl.progress_callback = _progress_cb
+                try:
+                    return impl(**args)
+                finally:
+                    _da_tl.progress_callback = None
+
+            task = asyncio.ensure_future(asyncio.to_thread(_run_with_progress))
+
+            while not task.done():
+                try:
+                    item = await asyncio.wait_for(progress_queue.get(), timeout=0.3)
+                    yield _sse_event("tool_progress", {
+                        "tool_call_id": tool_call_id,
+                        "progress": item,
+                    })
+                except asyncio.TimeoutError:
+                    continue
+
+            tool_result = task.result()
+
+            # Drain remaining progress events
+            while not progress_queue.empty():
+                item = progress_queue.get_nowait()
+                yield _sse_event("tool_progress", {
+                    "tool_call_id": tool_call_id,
+                    "progress": item,
+                })
+
+            duration_ms = int((time.time() - start_time) * 1000)
+
+            if "error" in tool_result:
+                yield _sse_event("tool_error", {
+                    "tool_call_id": tool_call_id,
+                    "tool_name": tool_name,
+                    "error": tool_result["error"],
+                    "duration_ms": duration_ms,
+                })
+            else:
+                # Emit image(s) separately if present
+                if tool_result.get("image_base64"):
+                    image_url = _save_image(tool_result["image_base64"])
+                    yield _sse_event("image", {
+                        "tool_call_id": tool_call_id,
+                        "image_base64": tool_result["image_base64"],
+                        "image_url": image_url,
+                    })
+                for img in tool_result.get("images", []):
+                    image_url = _save_image(img)
+                    yield _sse_event("image", {
+                        "tool_call_id": tool_call_id,
+                        "image_base64": img,
+                        "image_url": image_url,
+                    })
+
+                output_ids = _extract_dataset_ids_from_result(tool_result)
+                summary = _summarize_tool_result(tool_name, tool_result)
+                yield _sse_event("tool_complete", {
+                    "tool_call_id": tool_call_id,
+                    "tool_name": tool_name,
+                    "result_summary": summary,
+                    "outputs": output_ids,
+                    "duration_ms": duration_ms,
+                    "status": "success",
+                })
+        except Exception as e:
+            duration_ms = int((time.time() - start_time) * 1000)
+            tool_result = {"error": str(e)}
+            yield _sse_event("tool_error", {
+                "tool_call_id": tool_call_id,
+                "tool_name": tool_name,
+                "error": str(e),
+                "duration_ms": duration_ms,
+            })
+
+    out["result"] = tool_result
+
+
 async def _stream_chat(messages: list[dict], dataset_id: str | None):
     """Async generator that streams SSE events for a chat interaction."""
     client = _get_azure_client()
@@ -1756,106 +1873,12 @@ async def _stream_chat(messages: list[dict], dataset_id: str | None):
                     "inputs": input_ids,
                 })
 
-                impl = _CHAT_TOOL_IMPLS.get(tool_name)
-                start_time = time.time()
-
-                if impl is None:
-                    tool_result = {"error": f"Unknown tool: {tool_name}"}
-                    yield _sse_event("tool_error", {
-                        "tool_call_id": tool_call_id,
-                        "tool_name": tool_name,
-                        "error": tool_result["error"],
-                        "duration_ms": 0,
-                    })
-                else:
-                    try:
-                        # Run ALL tools with progress streaming support.
-                        # Tools that call the thread-local progress_callback
-                        # will have their updates streamed to the UI in real time.
-                        from rcmes_mcp.tools.data_access import _thread_local as _da_tl
-                        loop = asyncio.get_running_loop()
-                        progress_queue: asyncio.Queue = asyncio.Queue()
-
-                        def _progress_cb(completed: int, total: int, detail: str):
-                            loop.call_soon_threadsafe(
-                                progress_queue.put_nowait,
-                                {"completed": completed, "total": total, "detail": detail},
-                            )
-
-                        def _run_with_progress():
-                            _da_tl.progress_callback = _progress_cb
-                            try:
-                                return impl(**args)
-                            finally:
-                                _da_tl.progress_callback = None
-
-                        task = asyncio.ensure_future(asyncio.to_thread(_run_with_progress))
-
-                        while not task.done():
-                            try:
-                                item = await asyncio.wait_for(progress_queue.get(), timeout=0.3)
-                                yield _sse_event("tool_progress", {
-                                    "tool_call_id": tool_call_id,
-                                    "progress": item,
-                                })
-                            except asyncio.TimeoutError:
-                                continue
-
-                        tool_result = task.result()
-
-                        # Drain remaining progress events
-                        while not progress_queue.empty():
-                            item = progress_queue.get_nowait()
-                            yield _sse_event("tool_progress", {
-                                "tool_call_id": tool_call_id,
-                                "progress": item,
-                            })
-
-                        duration_ms = int((time.time() - start_time) * 1000)
-
-                        if "error" in tool_result:
-                            yield _sse_event("tool_error", {
-                                "tool_call_id": tool_call_id,
-                                "tool_name": tool_name,
-                                "error": tool_result["error"],
-                                "duration_ms": duration_ms,
-                            })
-                        else:
-                            # Emit image(s) separately if present
-                            if tool_result.get("image_base64"):
-                                image_url = _save_image(tool_result["image_base64"])
-                                yield _sse_event("image", {
-                                    "tool_call_id": tool_call_id,
-                                    "image_base64": tool_result["image_base64"],
-                                    "image_url": image_url,
-                                })
-                            for img in tool_result.get("images", []):
-                                image_url = _save_image(img)
-                                yield _sse_event("image", {
-                                    "tool_call_id": tool_call_id,
-                                    "image_base64": img,
-                                    "image_url": image_url,
-                                })
-
-                            output_ids = _extract_dataset_ids_from_result(tool_result)
-                            summary = _summarize_tool_result(tool_name, tool_result)
-                            yield _sse_event("tool_complete", {
-                                "tool_call_id": tool_call_id,
-                                "tool_name": tool_name,
-                                "result_summary": summary,
-                                "outputs": output_ids,
-                                "duration_ms": duration_ms,
-                                "status": "success",
-                            })
-                    except Exception as e:
-                        duration_ms = int((time.time() - start_time) * 1000)
-                        tool_result = {"error": str(e)}
-                        yield _sse_event("tool_error", {
-                            "tool_call_id": tool_call_id,
-                            "tool_name": tool_name,
-                            "error": str(e),
-                            "duration_ms": duration_ms,
-                        })
+                _out: dict = {}
+                async for _ev in _execute_tool_streaming(
+                    tool_call_id, tool_name, args, _out
+                ):
+                    yield _ev
+                tool_result = _out["result"]
 
                 # Strip large fields before sending back to LLM
                 tool_result_for_llm = {
@@ -1882,11 +1905,119 @@ async def _stream_chat(messages: list[dict], dataset_id: str | None):
     yield _sse_event("message_end", {"request_id": request_id})
 
 
+
+async def _stream_chat_gemini(messages: list[dict], dataset_id: str | None):
+    """Gemini equivalent of _stream_chat, emitting the identical SSE events.
+
+    Gemini differs from OpenAI in three ways that matter here: tool calls
+    arrive as function_call parts rather than a tool_calls array, results go
+    back as function_response parts rather than role="tool" messages, and
+    history uses "model" where OpenAI uses "assistant".
+    """
+    from rcmes_mcp import gemini_client as gc
+
+    request_id = str(uuid.uuid4())[:8]
+    tools = _get_chat_tools()
+
+    context = ""
+    if dataset_id:
+        context = f"\n\nThe user currently has dataset '{dataset_id}' loaded."
+    try:
+        loaded = data_access.list_loaded_datasets()
+        ds_list = loaded.get("datasets", [])
+        if ds_list:
+            context += "\n\nCurrently loaded datasets:\n"
+            for ds_info in ds_list[:10]:
+                context += (
+                    f"- {ds_info.get('id')}: {ds_info.get('variable', '?')} / "
+                    f"{ds_info.get('model', '?')} / {ds_info.get('scenario', '?')}\n"
+                )
+    except Exception:
+        pass
+
+    model = gc.get_model(_build_system_prompt() + context, tools)
+    if model is None:
+        yield _sse_event("message_start", {"request_id": "no-client"})
+        yield _sse_event("text_delta", {"content": "Gemini is not configured. Set GEMINI_API_KEY."})
+        yield _sse_event("message_end", {"request_id": "no-client"})
+        return
+
+    # Gemini history: "user" / "model", content as parts.
+    history = [
+        {"role": "model" if m.get("role") == "assistant" else "user",
+         "parts": [{"text": m.get("content") or ""}]}
+        for m in messages
+    ]
+
+    yield _sse_event("message_start", {"request_id": request_id})
+
+    try:
+        for _round in range(12):          # bound the tool loop
+            response = await asyncio.to_thread(model.generate_content, history)
+            calls, text = gc.extract_calls_and_text(response)
+
+            if text:
+                yield _sse_event("text_delta", {"content": text})
+
+            if not calls:
+                break
+
+            # Append the SDK's own Content object rather than rebuilding it
+            # from dicts: a hand-built function_call does not round-trip
+            # through the proto marshaller ("Struct has no <field>" errors).
+            history.append(response.candidates[0].content)
+
+            response_parts = []
+            for call in calls:
+                tool_call_id = str(uuid.uuid4())[:8]
+                tool_name = call["name"]
+                args = _normalize_tool_args(tool_name, dict(call["args"]))
+
+                yield _sse_event("tool_start", {
+                    "tool_call_id": tool_call_id,
+                    "tool_name": tool_name,
+                    "args": args,
+                    "inputs": _extract_dataset_ids_from_args(args),
+                })
+
+                out: dict = {}
+                async for ev in _execute_tool_streaming(tool_call_id, tool_name, args, out):
+                    yield ev
+                tool_result = out["result"]
+
+                slim = {k: v for k, v in tool_result.items()
+                        if k not in ("image_base64", "images")}
+                if "image_base64" in tool_result:
+                    slim["image_generated"] = True
+                if tool_result.get("images"):
+                    slim["images_generated"] = len(tool_result["images"])
+
+                # Values must be JSON primitives to become a proto Struct.
+                slim = json.loads(json.dumps(slim, default=str))
+                response_parts.append(gc.build_function_response(tool_name, slim))
+
+            history.append({"role": "user", "parts": response_parts})
+
+    except Exception as e:
+        logger.exception("Gemini streaming chat error")
+        yield _sse_event("text_delta", {"content": f"\n\nError: {e}"})
+
+    yield _sse_event("message_end", {"request_id": request_id})
+
+
 @app.post("/api/chat/stream")
 async def chat_stream(request: ChatStreamRequest):
     """Stream a chat response as Server-Sent Events."""
+    # Azure wins when both are set; otherwise fall back to Gemini so a
+    # deployment needs only one credential.
+    from rcmes_mcp import gemini_client as _gc
+    _stream = (
+        _stream_chat
+        if os.environ.get("AZURE_OPENAI_ENDPOINT")
+        else (_stream_chat_gemini if _gc.is_configured() else _stream_chat)
+    )
     return StreamingResponse(
-        _stream_chat(request.messages, request.dataset_id),
+        _stream(request.messages, request.dataset_id),
         media_type="text/event-stream",
         headers={
             "Cache-Control": "no-cache",
@@ -2508,7 +2639,10 @@ def main():
     """Run the API server."""
     import uvicorn
 
-    uvicorn.run(app, host="0.0.0.0", port=8502)
+    # Port is configurable so container port mappings can match; 8502 is
+    # kept as the default because the existing deployment uses it.
+    uvicorn.run(app, host="0.0.0.0",
+                port=int(os.environ.get("RCMES_API_PORT", "8502")))
 
 
 if __name__ == "__main__":

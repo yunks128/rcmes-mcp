@@ -21,7 +21,9 @@ classifiers = [
 ]
 
 dependencies = [
-    "mcp>=1.0.0",
+    # mcp 2.0 removed mcp.server.fastmcp, which server.py imports; the
+    # unbounded pin let Docker pull 2.x and crash-loop the container.
+    "mcp>=1.0.0,<2.0.0",
     "xarray>=2024.1.0",
     "dask[distributed]>=2024.1.0",
     "zarr>=2.16.0",
@@ -45,6 +47,7 @@ dependencies = [
     "fastapi>=0.109.0",
     "uvicorn>=0.27.0",
     "openai>=1.0.0",
+    "google-generativeai>=0.7.0",
     "python-dotenv>=1.0.0",
 ]
 
