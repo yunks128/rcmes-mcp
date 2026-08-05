@@ -84,7 +84,7 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     ports:
-      - "${RCMES_PORT:-8000}:8000"
+      - "${RCMES_PORT:-8502}:8502"
     depends_on:
       - mmgis
       - titiler
@@ -94,17 +94,27 @@ services:
       AZURE_OPENAI_API_KEY: ${AZURE_OPENAI_API_KEY:-}
       AZURE_OPENAI_DEPLOYMENT: ${AZURE_OPENAI_DEPLOYMENT:-gpt-4o}
       AZURE_OPENAI_API_VERSION: ${AZURE_OPENAI_API_VERSION:-2024-10-21}
+      # Gemini backend — used when Azure is not configured
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash}
       # RCMES
       RCMES_CACHE_DIR: /data/cache
       RCMES_SESSION_TTL: ${RCMES_SESSION_TTL:-2}
       # MMGIS integration
-      MMGIS_URL: http://mmgis:2888
+      # MMGIS serves under ROOT_PATH=/mmgis, so the API base must include
+      # it — without the prefix every /api/configure call 404s.
+      MMGIS_URL: http://mmgis:8888/mmgis
       MMGIS_EXTERNAL_URL: ${MMGIS_EXTERNAL_URL:-http://localhost:2888}
       MMGIS_MISSION: ${MMGIS_MISSION:-climate}
       MMGIS_API_TOKEN: ${MMGIS_API_TOKEN:-rcmes-dev-token}
-      MMGIS_TITILER_URL: http://titiler:8080
+      MMGIS_TITILER_URL: http://titiler:80
       MMGIS_TITILER_EXTERNAL_URL: ${MMGIS_TITILER_EXTERNAL_URL:-http://localhost:8080}
       MMGIS_DATA_DIR: /data/layers
+      # What the app calls itself from outside the network; TiTiler fetches
+      # exported COGs at this address, so it must match the published port.
+      RCMES_EXTERNAL_URL: ${RCMES_EXTERNAL_URL:-http://localhost:8502}
+      TITILER_INTERNAL_URL: http://titiler:80
     volumes:
       - climate_data:/data:rw
     command: >
