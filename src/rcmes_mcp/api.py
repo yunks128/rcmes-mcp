@@ -1621,8 +1621,8 @@ def _extract_dataset_ids_from_result(result: dict) -> list[str]:
 
 def _summarize_tool_result(tool_name: str, result: dict) -> str:
     """Create a short summary of a tool result for the DAG."""
-    if "error" in result:
-        return f"Error: {result['error'][:100]}"
+    if result.get("error"):
+        return f"Error: {str(result['error'])[:100]}"
     if tool_name == "calculate_statistics":
         mean = result.get("mean")
         return f"mean={mean:.2f}" if mean is not None else "computed"
@@ -1719,7 +1719,10 @@ async def _execute_tool_streaming(tool_call_id: str, tool_name: str,
 
             duration_ms = int((time.time() - start_time) * 1000)
 
-            if "error" in tool_result:
+            # Presence, not truthiness, was the test here. execute_python_code
+            # always returns an "error" key, set to None on success, so every
+            # successful run of it was reported to the UI as a failure.
+            if tool_result.get("error"):
                 yield _sse_event("tool_error", {
                     "tool_call_id": tool_call_id,
                     "tool_name": tool_name,

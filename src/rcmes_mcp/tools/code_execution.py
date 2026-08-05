@@ -298,6 +298,12 @@ def execute_python_code(code: str) -> dict:
             error_msg = f"{error_msg}\n{stderr_text}"
         result["error"] = error_msg
 
+    # Every other tool includes "error" only on failure, and callers test for
+    # the key's presence rather than its truthiness. Carrying error=None marked
+    # every successful run as failed, so drop the key when there is no error.
+    if result.get("error") is None:
+        result.pop("error", None)
+
     # Capture stdout
     result["stdout"] = stdout_buf.getvalue()[:20000]  # Limit output size
     result["stderr"] = stderr_buf.getvalue()[:5000]

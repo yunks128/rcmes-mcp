@@ -345,14 +345,14 @@ class TestCodeExecutionDatasetAccess:
         r = execute_python_code(
             'print([d["id"] for d in list_datasets()])'
         )
-        assert r["error"] is None
+        assert "error" not in r          # omitted on success
         assert did in r["stdout"]
 
     def test_get_dataset_without_id_returns_most_recent(self):
         from rcmes_mcp.tools.code_execution import execute_python_code
         self._seed()
         r = execute_python_code('print(get_dataset()["tasmax"].shape)')
-        assert r["error"] is None
+        assert "error" not in r          # omitted on success
         assert "(92, 2, 2)" in r["stdout"]
 
     def test_unknown_id_error_names_the_available_ids(self):
@@ -372,7 +372,7 @@ class TestCodeExecutionDatasetAccess:
             'mask = ((ann > 40).mean("year") > 0.5)\n'
             'print("flagged", int(mask.sum()))'
         )
-        assert r["error"] is None
+        assert "error" not in r          # omitted on success
         assert "flagged 4" in r["stdout"]
 
     def test_disallowed_import_is_rejected_with_the_allow_list(self):
