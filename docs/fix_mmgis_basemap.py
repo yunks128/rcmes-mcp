@@ -47,9 +47,11 @@ MISSION = os.environ.get("MMGIS_MISSION", "climate")
 TOKEN = os.environ.get("MMGIS_API_TOKEN", "rcmes-dev-token")
 BACKUP = Path(__file__).parent / "mmgis_climate_config.backup.json"
 
-GIBS = "https://gibs.earthdata.nasa.gov/wmts/epsg4326/best"
-BLUE_MARBLE = f"{GIBS}/BlueMarble_ShadedRelief_Bathymetry/default/500m/{{z}}/{{y}}/{{x}}.jpeg"
-MODIS = f"{GIBS}/MODIS_Terra_CorrectedReflectance_TrueColor/default/2026-07-01/250m/{{z}}/{{y}}/{{x}}.jpg"
+GIBS = "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best"
+BLUE_MARBLE = (f"{GIBS}/BlueMarble_ShadedRelief_Bathymetry/default/"
+               f"GoogleMapsCompatible_Level8/{{z}}/{{y}}/{{x}}.jpeg")
+MODIS = (f"{GIBS}/MODIS_Terra_CorrectedReflectance_TrueColor/default/"
+         f"2026-07-01/GoogleMapsCompatible_Level9/{{z}}/{{y}}/{{x}}.jpg")
 
 HEADERS = {"Content-Type": "application/json", "Authorization": f"Bearer {TOKEN}"}
 
@@ -81,12 +83,12 @@ def _fresh_basemap_layers() -> list[dict]:
     return [
         {**base, "name": "NASA Blue Marble", "url": BLUE_MARBLE,
          "description": "NASA GIBS Blue Marble shaded relief and bathymetry "
-                        "(EPSG:4326)",
+                        "(EPSG:3857)",
          "uuid": "b1c2d3e4-0000-4000-8000-000000000000",
          "maxNativeZoom": 8, "maxZoom": 12, "on": True},
         {**base, "name": "NASA MODIS True Color", "url": MODIS,
          "description": "NASA GIBS MODIS Terra corrected reflectance, true "
-                        "colour (EPSG:4326)",
+                        "colour (EPSG:3857)",
          "uuid": "b1c2d3e4-0000-4000-8000-000000000001",
          "maxNativeZoom": 9, "maxZoom": 12, "on": False},
     ]
@@ -94,7 +96,9 @@ def _fresh_basemap_layers() -> list[dict]:
 
 def build(cfg: dict) -> dict:
     cfg = json.loads(json.dumps(cfg))          # don't mutate the caller's copy
-    cfg.setdefault("map", {})["projection"] = "EPSG:4326"
+    # Leaflet reports EPSG:3857 regardless of this field; keep them
+    # consistent so the config stops misleading the next reader.
+    cfg.setdefault("map", {})["projection"] = "EPSG:3857"
 
     layers, replaced = [], False
     for lyr in cfg.get("layers", []):
@@ -103,7 +107,7 @@ def build(cfg: dict) -> dict:
                            "name": "NASA Blue Marble",
                            "url": BLUE_MARBLE,
                            "description": "NASA GIBS Blue Marble shaded relief "
-                                          "and bathymetry (EPSG:4326)",
+                                          "and bathymetry (EPSG:3857)",
                            "tileformat": "xyz",
                            "minZoom": 0, "maxNativeZoom": 8, "maxZoom": 12,
                            "on": True, "visibility": True})
@@ -111,7 +115,7 @@ def build(cfg: dict) -> dict:
                            "name": "NASA MODIS True Color",
                            "url": MODIS,
                            "description": "NASA GIBS MODIS Terra corrected "
-                                          "reflectance, true colour (EPSG:4326)",
+                                          "reflectance, true colour (EPSG:3857)",
                            "uuid": "b1c2d3e4-0000-4000-8000-000000000001",
                            "tileformat": "xyz",
                            "minZoom": 0, "maxNativeZoom": 9, "maxZoom": 12,
@@ -119,10 +123,17 @@ def build(cfg: dict) -> dict:
             replaced = True
         elif lyr.get("name") != "NASA MODIS True Color":
             layers.append(lyr)                  # keep everything else as-is
+    if replaced:                                # basemaps belong underneath
+        base = [l for l in layers if l.get("name", "").startswith("NASA ")]
+        rest = [l for l in layers if not l.get("name", "").startswith("NASA ")]
+        layers = rest + base
 
     if not replaced:
         # A mission seeded from scratch has no basemap layer yet; add ours.
-        layers[:0] = _fresh_basemap_layers()
+        # MMGIS paints earlier entries above later ones, so a basemap must go
+        # at the END or it covers every data layer — the overlay is present,
+        # its tiles return 200, and nothing is visible.
+        layers.extend(_fresh_basemap_layers())
     cfg["layers"] = layers
     return cfg
 

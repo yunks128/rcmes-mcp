@@ -31,7 +31,21 @@ def _ensure_data_dir() -> Path:
     return data_dir
 
 def _rcmes_file_url(filename: str) -> str:
-    """Return the public URL for a file written to _DATA_DIR."""
+    """Return the reference TiTiler should use to read a file in _DATA_DIR.
+
+    This value is resolved by TiTiler, not by the browser. When both run in the
+    same compose network they share the data volume, so the filesystem path is
+    both correct and faster than an HTTP round trip. An external URL would be
+    resolved from inside TiTiler's container, where "localhost" is TiTiler
+    itself — every tile then fails with a CURL connection error while the layer
+    still reports a successful push and simply draws nothing.
+
+    Set RCMES_COG_REFERENCE=url to force the HTTP form instead.
+    """
+    if os.environ.get("RCMES_COG_REFERENCE", "path") == "path":
+        shared = os.environ.get("MMGIS_DATA_DIR")
+        if shared:
+            return str(Path(shared) / filename)
     base = os.environ.get("RCMES_EXTERNAL_URL", "http://localhost:8502")
     return f"{base.rstrip('/')}/files/{filename}"
 

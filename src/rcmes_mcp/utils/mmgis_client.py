@@ -161,8 +161,9 @@ def build_tile_layer(
     The tile matrix set MUST match the MMGIS mission's map projection, or the
     layer silently fails to draw: the two grids disagree on how many tiles a
     zoom level has, so every request but 0/0/0 is a 404 and the layer appears
-    simply absent rather than broken. EPSG:4326 missions need WorldCRS84Quad;
-    EPSG:3857 missions need WebMercatorQuad. Override with the
+    simply absent rather than broken. MMGIS reports EPSG:3857 from
+    Leaflet whatever the config's map.projection says, so WebMercatorQuad is
+    the default; override for a genuinely geographic mission. Override with the
     MMGIS_TILE_MATRIX_SET environment variable.
     """
     rcmes_external = os.environ.get("RCMES_EXTERNAL_URL", "http://localhost:8502")
@@ -182,11 +183,19 @@ def build_tile_layer(
                 rescale_min = stats.get("percentile_2", stats.get("min", 0))
                 rescale_max = stats.get("percentile_98", stats.get("max", 1))
         except Exception:
-            rescale_min = rescale_min or 0
-            rescale_max = rescale_max or 1
+            logger.warning("TiTiler statistics lookup failed; using defaults")
+
+    # A non-200 from the stats call raises nothing, so these can still be None
+    # here. Formatting None into the url yields "rescale=None,None", which
+    # TiTiler rejects with 422 on every tile — the layer is added to the map,
+    # reports success, and draws absolutely nothing.
+    if rescale_min is None:
+        rescale_min = 0
+    if rescale_max is None:
+        rescale_max = 1
 
     tms = tile_matrix_set or os.environ.get(
-        "MMGIS_TILE_MATRIX_SET", "WorldCRS84Quad"
+        "MMGIS_TILE_MATRIX_SET", "WebMercatorQuad"
     )
     tile_url = (
         f"{titiler_proxy}/cog/tiles/{tms}/{{z}}/{{x}}/{{y}}.png"
