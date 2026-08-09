@@ -21,10 +21,19 @@ classifiers = [
 ]
 
 dependencies = [
-    "mcp>=1.0.0",
+    # mcp 2.0 removed mcp.server.fastmcp, which server.py imports; the
+    # unbounded pin let Docker pull 2.x and crash-loop the container.
+    "mcp>=1.0.0,<2.0.0",
     "xarray>=2024.1.0",
     "dask[distributed]>=2024.1.0",
     "zarr>=2.16.0",
+    # cloud.py opens NEX-GDDP-CMIP6 through kerchunk reference files, so
+    # xarray needs the "kerchunk" engine registered; without it every
+    # load fails with "unrecognized engine 'kerchunk'".
+    "kerchunk>=0.2.0",
+    # kerchunk reference sets for this archive are stored as parquet, so
+    # reading them needs a parquet engine.
+    "fastparquet>=2024.2.0",
     "s3fs>=2024.1.0",
     "fsspec>=2024.1.0",
     "netCDF4>=1.6.0",
@@ -45,6 +54,7 @@ dependencies = [
     "fastapi>=0.109.0",
     "uvicorn>=0.27.0",
     "openai>=1.0.0",
+    "google-generativeai>=0.7.0",
     "python-dotenv>=1.0.0",
 ]
 

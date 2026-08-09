@@ -101,8 +101,30 @@ def _safe_import(name: str, globals=None, locals=None, fromlist=(), level=0):
     return _real_import(name, globals, locals, fromlist, level)
 
 
-def _get_dataset(dataset_id: str):
-    """Helper for user code to access a loaded dataset."""
+def _list_datasets() -> list[dict]:
+    """Helper for user code to discover what is loaded in this session.
+
+    Without this, code has to name a dataset id it was told about earlier in
+    the conversation. An agent that misremembers one gets a bare "not found"
+    and has nothing to correct itself with, so it guesses again. Letting the
+    code look is far more reliable than expecting it to recall.
+    """
+    return session_manager.list_datasets()
+
+
+def _get_dataset(dataset_id: str | None = None):
+    """Helper for user code to access a loaded dataset.
+
+    dataset_id=None returns the most recently stored dataset, which is almost
+    always the one the previous step just produced.
+    """
+    if dataset_id is None:
+        loaded = session_manager.list_datasets()
+        if not loaded:
+            raise KeyError(
+                "No datasets are loaded in this session. Load data first."
+            )
+        return session_manager.get(loaded[-1]["id"])
     return session_manager.get(dataset_id)
 
 
@@ -206,9 +228,14 @@ def execute_python_code(code: str) -> dict:
     The code runs in a sandboxed environment with access to:
     - xarray (as xr), numpy (as np), pandas (as pd)
     - matplotlib.pyplot (as plt), scipy
-    - get_dataset(id) to access loaded datasets
+    - list_datasets() to see what is loaded (id, variable, description)
+    - get_dataset(id) to access a loaded dataset; get_dataset() with no
+      argument returns the most recent one
     - store_dataset(data, description) to save results
     - print() to show output
+
+    Call list_datasets() first rather than guessing an id — a wrong id is the
+    most common way this tool fails.
 
     Args:
         code: Python code to execute
@@ -233,6 +260,7 @@ def execute_python_code(code: str) -> dict:
         "numpy": np,
         "pandas": pd,
         # Dataset helpers
+        "list_datasets": _list_datasets,
         "get_dataset": _get_dataset,
         "store_dataset": _store_dataset,
         "save_to_netcdf": _save_to_netcdf,
@@ -269,6 +297,12 @@ def execute_python_code(code: str) -> dict:
         if stderr_text:
             error_msg = f"{error_msg}\n{stderr_text}"
         result["error"] = error_msg
+
+    # Every other tool includes "error" only on failure, and callers test for
+    # the key's presence rather than its truthiness. Carrying error=None marked
+    # every successful run as failed, so drop the key when there is no error.
+    if result.get("error") is None:
+        result.pop("error", None)
 
     # Capture stdout
     result["stdout"] = stdout_buf.getvalue()[:20000]  # Limit output size

@@ -313,3 +313,119 @@ class TestVisualizationTools:
         assert result["success"] is True
         assert "image_base64" in result
         assert "statistics" in result
+
+
+class TestCodeExecutionDatasetAccess:
+    """The Python escape hatch failed in a live demo because the agent had no
+    way to discover dataset ids and guessed one that did not exist. Discovery
+    and a no-argument default are what make the tool recoverable.
+    """
+
+    def _seed(self):
+        import numpy as np
+        import pandas as pd
+        import xarray as xr
+
+        from rcmes_mcp.utils.session import session_manager
+
+        t = pd.date_range("2050-06-01", "2050-08-31", freq="D")
+        ds = xr.Dataset(
+            {"tasmax": (("time", "lat", "lon"),
+                        np.full((len(t), 2, 2), 41.0))},
+            coords={"time": t, "lat": [32.0, 33.0], "lon": [-124.0, -123.0]},
+        )
+        return session_manager.store(
+            data=ds, source="test", variable="tasmax", model="ACCESS-CM2",
+            scenario="ssp585", description="seeded",
+        )
+
+    def test_list_datasets_is_available_to_user_code(self):
+        from rcmes_mcp.tools.code_execution import execute_python_code
+        did = self._seed()
+        r = execute_python_code(
+            'print([d["id"] for d in list_datasets()])'
+        )
+        assert "error" not in r          # omitted on success
+        assert did in r["stdout"]
+
+    def test_get_dataset_without_id_returns_most_recent(self):
+        from rcmes_mcp.tools.code_execution import execute_python_code
+        self._seed()
+        r = execute_python_code('print(get_dataset()["tasmax"].shape)')
+        assert "error" not in r          # omitted on success
+        assert "(92, 2, 2)" in r["stdout"]
+
+    def test_unknown_id_error_names_the_available_ids(self):
+        from rcmes_mcp.tools.code_execution import execute_python_code
+        did = self._seed()
+        r = execute_python_code('get_dataset("ds_doesnotexist")')
+        assert r["error"] is not None
+        assert did in r["error"]        # actionable: agent can self-correct
+
+    def test_custom_conditional_analysis_runs(self):
+        # The exact computation the demo asks for.
+        from rcmes_mcp.tools.code_execution import execute_python_code
+        self._seed()
+        r = execute_python_code(
+            'd = get_dataset()\n'
+            'ann = d["tasmax"].groupby("time.year").mean("time")\n'
+            'mask = ((ann > 40).mean("year") > 0.5)\n'
+            'print("flagged", int(mask.sum()))'
+        )
+        assert "error" not in r          # omitted on success
+        assert "flagged 4" in r["stdout"]
+
+    def test_disallowed_import_is_rejected_with_the_allow_list(self):
+        from rcmes_mcp.tools.code_execution import execute_python_code
+        r = execute_python_code("from pathlib import Path")
+        assert r["error"] is not None
+        assert "not allowed" in r["error"]
+        assert "numpy" in r["error"]     # tells the caller what it may use
+
+
+class TestGeminiToolConversion:
+    """The Gemini backend translates api._get_chat_tools() rather than keeping
+    its own tool list. These guard the translation, which fails loudly at
+    registration time if a schema key slips through.
+    """
+
+    def test_every_openai_tool_becomes_a_declaration(self):
+        from rcmes_mcp import gemini_client as gc
+        from rcmes_mcp.api import _get_chat_tools
+        tools = _get_chat_tools()
+        decls = gc.openai_tools_to_gemini(tools)[0]["function_declarations"]
+        assert len(decls) == len(tools)
+        assert {d["name"] for d in decls} == {t["function"]["name"] for t in tools}
+
+    def test_unsupported_schema_keys_are_stripped(self):
+        from rcmes_mcp import gemini_client as gc
+        tools = [{"type": "function", "function": {
+            "name": "t", "description": "d",
+            "parameters": {"type": "object", "additionalProperties": False,
+                           "properties": {
+                               "method": {"type": "string", "default": "bilinear"},
+                               "n": {"type": "number", "description": "keep me"},
+                           },
+                           "required": ["n"]}}}]
+        params = gc.openai_tools_to_gemini(tools)[0]["function_declarations"][0]["parameters"]
+        assert "additionalProperties" not in params
+        assert "default" not in params["properties"]["method"]
+        assert params["properties"]["n"]["description"] == "keep me"
+        assert params["required"] == ["n"]
+
+    def test_nested_items_are_cleaned(self):
+        from rcmes_mcp import gemini_client as gc
+        tools = [{"type": "function", "function": {
+            "name": "t", "description": "d",
+            "parameters": {"type": "object", "properties": {
+                "ids": {"type": "array",
+                        "items": {"type": "string", "default": "x"}}}}}}]
+        items = gc.openai_tools_to_gemini(tools)[0]["function_declarations"][0]["parameters"]["properties"]["ids"]["items"]
+        assert "default" not in items
+
+    def test_no_key_means_not_configured(self, monkeypatch):
+        from rcmes_mcp import gemini_client as gc
+        monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+        monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+        assert gc.is_configured() is False
+        assert gc.get_model("sys", []) is None
