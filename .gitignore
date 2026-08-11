@@ -153,3 +153,7 @@ Thumbs.db
 
 # AI assistant files
 CLAUDE.md
+
+# Demo: raw capture and generated audio (finished mp4 is committed)
+docs/demo/*.mov
+docs/demo/*.wav
