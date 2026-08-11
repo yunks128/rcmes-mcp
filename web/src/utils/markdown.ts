@@ -49,7 +49,16 @@ export function formatMarkdown(text: string): string {
     .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_match, text, url) => {
       // For download links, add download attribute
       if (url.includes('/api/downloads/')) {
-        return `<a href="${url}" class="download-link" download>${text}</a>`;
+        // Resolve against the real origin rather than emitting a relative href.
+        // The chat HTML is injected, and where the document's base URI is not
+        // a plain http(s) origin the browser resolves '/api/...' to something
+        // like 'sandbox:/api/...' — the button renders, points nowhere, and the
+        // download attribute is ignored because the target is not same-origin.
+        const abs = url.startsWith('http')
+          ? url
+          : `${window.location.origin}${url.startsWith('/') ? '' : '/'}${url}`;
+        return `<a href="${abs}" class="download-link" download="${text}" ` +
+               `target="_self" rel="noopener">${text}</a>`;
       }
       return `<a href="${url}" target="_blank" rel="noopener">${text}</a>`;
     })
