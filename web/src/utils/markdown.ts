@@ -36,7 +36,14 @@ export function formatMarkdown(text: string): string {
   }
 
   return result.join('\n')
-    .replace(/## (.*?)(\n|$)/g, '<h3>$1</h3>')
+    // Headings first, longest marker first: a /## / pattern matches the tail of
+    // '### Foo' and leaves a stray '#' behind.
+    .replace(/^#{3,6} (.*?)$/gm, '<h3>$1</h3>')
+    .replace(/^## (.*?)$/gm, '<h3>$1</h3>')
+    // Images before links, or '![alt](url)' renders as a literal '!' followed
+    // by a link — visible throughout as '!Time Series'.
+    .replace(/!\[([^\]]*)\]\(([^)]+)\)/g,
+      (_m, alt, url) => `<img src="${url}" alt="${alt}" class="chat-img" />`)
     .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
     // Markdown links: [text](url) → clickable <a> tags
     .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_match, text, url) => {

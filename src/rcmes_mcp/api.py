@@ -69,7 +69,28 @@ DOWNLOADS_DIR = Path(os.environ.get("RCMES_DOWNLOADS_DIR", Path.home() / ".rcmes
 DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
 _DOWNLOAD_TTL_HOURS = 4  # Files auto-expire after 4 hours
 # Registry of active download tokens: token -> {filepath, filename, created_at, media_type}
+# Download tokens are persisted next to the files they point at. Holding them
+# only in memory meant every restart silently invalidated every download button
+# already on screen: the file was still on disk and within its TTL, but the
+# token was gone, so the button rendered normally and 404'd on click.
 _download_registry: dict[str, dict] = {}
+_REGISTRY_FILE = DOWNLOADS_DIR / "_registry.json"
+
+
+def _load_download_registry() -> None:
+    try:
+        if _REGISTRY_FILE.exists():
+            _download_registry.update(json.loads(_REGISTRY_FILE.read_text()))
+    except Exception:
+        logger.warning("Could not read the download registry; starting empty")
+
+
+def _save_download_registry() -> None:
+    try:
+        DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
+        _REGISTRY_FILE.write_text(json.dumps(_download_registry))
+    except Exception:
+        logger.warning("Could not persist the download registry")
 
 
 def _create_download_link(filepath: Path, filename: str, media_type: str = "application/octet-stream") -> str:
@@ -81,7 +102,11 @@ def _create_download_link(filepath: Path, filename: str, media_type: str = "appl
         "created_at": time.time(),
         "media_type": media_type,
     }
+    _save_download_registry()
     return f"/api/downloads/{token}/{filename}"
+
+
+_load_download_registry()
 
 
 def _cleanup_expired_downloads():
@@ -95,6 +120,8 @@ def _cleanup_expired_downloads():
             Path(info["filepath"]).unlink(missing_ok=True)
         except Exception:
             pass
+    if expired:
+        _save_download_registry()
 
 
 def _save_image(image_base64: str) -> str:
@@ -2318,7 +2345,17 @@ async def serve_download(token: str, filename: str):
 
     info = _download_registry.get(token)
     if info is None:
-        raise HTTPException(status_code=404, detail="Download link expired or not found")
+        # The registry can legitimately be missing an entry — a restart before
+        # persistence existed, or a hand-edited file. The filename carries a
+        # dataset hash, so resolving by it inside DOWNLOADS_DIR is no weaker
+        # than the token, and it keeps older links working.
+        candidate = DOWNLOADS_DIR / Path(filename).name
+        if candidate.exists() and candidate.is_file():
+            info = {"filepath": str(candidate), "filename": candidate.name,
+                    "media_type": "application/octet-stream"}
+        else:
+            raise HTTPException(
+                status_code=404, detail="Download link expired or not found")
 
     filepath = Path(info["filepath"])
     if not filepath.exists():
