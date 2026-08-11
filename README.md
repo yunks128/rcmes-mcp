@@ -291,4 +291,4 @@ Copyright (c) 2025 California Institute of Technology ("Caltech"). U.S. Governme
 ## Contact
 
 - NASA JPL RCMES: https://rcmes.jpl.nasa.gov/
-- Kyongsik Yun: kyongsik.yun@jpl.nasa.gov
+- Kyongsik (KS) Yun, Jet Propulsion Laboratory, California Institute of Technology: kyun@jpl.nasa.gov
