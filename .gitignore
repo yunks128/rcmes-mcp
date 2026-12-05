@@ -173,3 +173,6 @@ docs/make_*.py
 docs/cut_demo_recording.py
 docs/deploy_to_smirk.sh
 /*.png
+
+# Runtime kerchunk/subset cache (regenerated on demand)
+rcmes_mcp_cache/
