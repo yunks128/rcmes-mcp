@@ -158,3 +158,18 @@ CLAUDE.md
 docs/demo/*.mov
 docs/demo/*.wav
 docs/demo/.cache/
+
+# Internal talks, proposals, decks and demo media (kept locally, not published)
+agentic_ai_summit_*.md
+docs/agu*.md
+docs/AGU*
+docs/*.pptx
+docs/*.pdf
+docs/demo/
+docs/figures/
+docs/create_deck.py
+docs/check_deck.py
+docs/make_*.py
+docs/cut_demo_recording.py
+docs/deploy_to_smirk.sh
+/*.png
