@@ -3,7 +3,7 @@ version: "3.9"
 # RCMES-MCP + MMGIS Integrated Stack
 #
 # Services:
-#   rcmes-mcp   — Python MCP server + FastAPI (port 8000)
+#   rcmes-mcp   — FastAPI backend + web UI (port 8502)
 #   mmgis       — MMGIS web GIS platform (port 2888)
 #   db          — PostgreSQL + PostGIS backend for MMGIS (port 5432)
 #   titiler     — Cloud-Optimized GeoTIFF tile server (port 8080)

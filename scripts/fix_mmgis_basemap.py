@@ -24,13 +24,13 @@ Restores map.projection to EPSG:4326 (an earlier experiment set it to
 EPSG:3857; it had no visible effect, so this returns it to the value the map
 actually renders with). Every other layer, including 'CA Temperature 2020',
 is preserved untouched. The pristine config is in
-docs/mmgis_climate_config.backup.json — see revert() below.
+scripts/mmgis_climate_config.backup.json — see revert() below.
 
 Usage
 -----
-  python3 docs/fix_mmgis_basemap.py          # apply
-  python3 docs/fix_mmgis_basemap.py --revert # restore the backup verbatim
-  python3 docs/fix_mmgis_basemap.py --show   # print current config, change nothing
+  python3 scripts/fix_mmgis_basemap.py          # apply
+  python3 scripts/fix_mmgis_basemap.py --revert # restore the backup verbatim
+  python3 scripts/fix_mmgis_basemap.py --show   # print current config, change nothing
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ from pathlib import Path
 
 import httpx
 
-MMGIS = os.environ.get("MMGIS_EXTERNAL_URL", "http://localhost:8502/mmgis")
+MMGIS = os.environ.get("MMGIS_EXTERNAL_URL", "http://localhost:2888/mmgis")
 MISSION = os.environ.get("MMGIS_MISSION", "climate")
 TOKEN = os.environ.get("MMGIS_API_TOKEN", "rcmes-dev-token")
 BACKUP = Path(__file__).parent / "mmgis_climate_config.backup.json"

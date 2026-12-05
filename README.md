@@ -6,125 +6,84 @@
 
 **Regional Climate Model Evaluation System as an MCP Server**
 
-RCMES-MCP provides AI agents with tools to analyze NASA's climate datasets through the [Model Context Protocol (MCP)](https://modelcontextprotocol.io/). It enables conversational interaction with massive climate data (NEX-GDDP-CMIP6: 38TB) without requiring users to download data or write Python scripts.
+RCMES-MCP gives AI agents tools to analyze NASA climate data through the [Model Context Protocol (MCP)](https://modelcontextprotocol.io/). Users can explore NEX-GDDP-CMIP6 (38 TB) in conversation, without downloading data or writing Python.
 
 ## Features
 
-- **Data Access**: Direct access to NEX-GDDP-CMIP6 dataset on AWS S3
-- **Climate Analysis**: Climatology, trends, anomalies, regional statistics
-- **Extreme Indices**: ETCCDI climate indices (heatwaves, drought, extremes)
-- **Model Evaluation**: Bias, RMSE, correlation metrics, Taylor diagrams
-- **Visualization**: Maps, time series, comparison plots
+- **Data access**: NEX-GDDP-CMIP6 read directly from AWS S3, plus reference datasets
+- **Analysis**: climatology, trends, anomalies, regional statistics, EOFs, extreme events
+- **Multi-model ensembles**: ensemble statistics, scenario comparison, model weighting, time of emergence
+- **Climate indices**: ETCCDI indices, heatwaves, drought (SPI/SPEI), growing degree days
+- **Model evaluation**: bias, RMSE, correlation, Taylor diagrams
+- **Visualization**: maps, time series, Hovmöller, scenario fan charts, ensemble spread
+- **Web GIS**: export results as Cloud-Optimized GeoTIFF or GeoJSON and push them to [MMGIS](https://github.com/NASA-AMMOS/MMGIS)
+- **Interfaces**: MCP server (Claude Desktop, Claude Code and other MCP clients), a React web UI with chat, and a terminal chat client
 
 ## Quick Start
 
-### Installation
+### Install
 
 ```bash
-# Clone the repository
-git clone https://github.com/your-org/rcmes-mcp.git
+git clone https://github.com/yunks128/rcmes-mcp.git
 cd rcmes-mcp
-
-# Install with pip
-pip install -e .
-
-# Or with development dependencies
-pip install -e ".[dev]"
+pip install -e .              # or: pip install -e ".[dev]" for development
 ```
 
-### Web UI (React)
+### Use as an MCP server
 
-Access the interactive web interface at:
-**http://localhost:8502**
-
-The React UI provides:
-- Climate model, variable, and scenario selection
-- Region presets (California, Texas, Florida, Global) or custom bounds
-- Time period selection
-- Analysis tools (statistics, trends, climatology, heatwaves)
-- Visualization (maps, time series, histograms)
-
-To run locally:
 ```bash
-# Build and run (single server on port 8502)
-cd web && npm install && npm run build && cd ..
-rcmes-api
-
-# Or for development (hot reload)
-rcmes-api &                    # Terminal 1: API on :8502
-cd web && npm run dev          # Terminal 2: React on :5173
+rcmes-mcp                     # stdio transport (Claude Desktop, Claude Code)
+python -m rcmes_mcp.server    # same, as a module
 ```
 
-### Azure OpenAI Setup (NASA SMCE)
+Example Claude Desktop entry (`claude_desktop_config.json`):
 
-The project uses Azure OpenAI from the NASA SMCE subscription (`<subscription>`, ID: `<subscription-id>`).
-
-**Step 1: Azure CLI login**
-
-```bash
-# Install Azure CLI (if not installed)
-curl -sL https://aka.ms/InstallAzureCLIDeb | sudo bash
-
-# Login with SMCE tenant
-az login --use-device-code --tenant <tenant>
-
-# Verify subscription
-az account show  # should show <subscription>
+```json
+{
+  "mcpServers": {
+    "rcmes": { "command": "rcmes-mcp" }
+  }
+}
 ```
 
-**Step 2: Create or use an Azure OpenAI resource**
+### Web UI
 
-If you don't have one yet, create via [Azure Portal](https://portal.azure.com) or CLI:
-1. Go to Azure Portal → Create **Azure OpenAI** resource in `<subscription>` subscription
-2. Deploy a model (e.g., `gpt-4o`) under Model deployments
-3. Go to **Keys and Endpoint** to get credentials
-
-**Step 3: Set environment variables**
+The FastAPI backend serves the React UI and the chat endpoint on port 8502.
 
 ```bash
-# Required
+rcmes-api                     # http://localhost:8502
+```
+
+The prebuilt UI ships in `src/rcmes_mcp/static/`. To rebuild it, or to develop it with hot reload, see [web/README.md](web/README.md).
+
+The chat needs an LLM. Set **one** of the following:
+
+```bash
+# Azure OpenAI
 export AZURE_OPENAI_ENDPOINT="https://<your-resource>.openai.azure.com/"
-export AZURE_OPENAI_DEPLOYMENT="gpt-4o"           # must match your deployment name
+export AZURE_OPENAI_DEPLOYMENT="gpt-4o"
+export AZURE_OPENAI_API_KEY="<your-api-key>"   # or omit and use `az login` (needs `pip install -e ".[azure]"`)
 
-# Auth — pick one:
-export AZURE_OPENAI_API_KEY="<your-api-key>"       # Option A: API key
-# Or skip API_KEY and use 'az login' above          # Option B: Azure Identity
-
-# Optional
-export AZURE_OPENAI_API_VERSION="2024-10-21"       # default
+# Google Gemini (used when Azure is not configured)
+export GEMINI_API_KEY="<your-api-key>"
 ```
 
-> **Note:** If `AZURE_OPENAI_API_KEY` is not set, the app will automatically use Azure Identity auth (your `az login` session). This requires `pip install azure-identity`.
-
-### Running with Azure OpenAI
+### Terminal chat
 
 ```bash
-# Run interactive chat
-rcmes-chat
-
-# Or as Python module
-python -m rcmes_mcp.azure_client
+rcmes-chat                    # uses the same Azure OpenAI settings
 ```
 
-### Running as MCP Server (for Claude)
+### Full stack with MMGIS (Docker Compose)
+
+Runs the RCMES backend with MMGIS, PostGIS and TiTiler, so analysis results can be shown as map layers.
 
 ```bash
-# Run with stdio transport (for Claude Desktop, Claude Code)
-rcmes-mcp
-
-# Or as a Python module
-python -m rcmes_mcp.server
+cp .env.example .env          # set passwords and an LLM key
+docker compose up -d          # RCMES UI: http://localhost:8502, MMGIS: http://localhost:2888
 ```
 
-### Docker
-
-```bash
-# Build the image
-docker build -t rcmes-mcp .
-
-# Run the container
-docker run -p 8000:8000 rcmes-mcp
-```
+`scripts/start_local_stack.sh` does the same and also sets up the MMGIS mission and a NASA GIBS basemap, then runs a health check.
 
 ## Available Tools
 
@@ -134,149 +93,154 @@ docker run -p 8000:8000 rcmes-mcp
 | `list_available_models` | List CMIP6 climate models |
 | `list_available_variables` | List climate variables (tas, pr, etc.) |
 | `list_available_scenarios` | List emissions scenarios (SSP1-2.6 to SSP5-8.5) |
+| `get_dataset_metadata` | Metadata for a model/scenario/variable |
 | `load_climate_data` | Load data for a region and time period |
-| `get_dataset_metadata` | Get metadata for a model/scenario/variable |
+| `load_reference_dataset` | Load an observational reference dataset |
+| `list_loaded_datasets` / `get_dataset_info` / `delete_dataset` | Manage datasets in the session |
 
 ### Data Processing
 | Tool | Description |
 |------|-------------|
-| `temporal_subset` | Subset by time period |
-| `spatial_subset` | Subset by geographic bounds |
-| `temporal_resample` | Resample to monthly/seasonal/annual |
+| `temporal_subset` / `spatial_subset` | Subset by time period or bounds |
+| `temporal_resample` | Resample to monthly, seasonal or annual |
 | `convert_units` | Convert units (K→°C, kg/m²/s→mm/day) |
-| `regrid` | Regrid to different resolution |
-| `calculate_anomaly` | Calculate anomalies from baseline |
+| `regrid` | Regrid to a different resolution |
+| `calculate_anomaly` / `calculate_standardized_anomaly` | Anomalies from a baseline |
+| `list_countries` / `mask_by_country` | Mask data to a country |
 
 ### Analysis
 | Tool | Description |
 |------|-------------|
 | `calculate_statistics` | Mean, std, min, max, percentiles |
-| `calculate_climatology` | Daily/monthly/seasonal climatology |
-| `calculate_trend` | Linear trend with significance testing |
+| `calculate_climatology` | Daily, monthly or seasonal climatology |
+| `calculate_trend` | Linear trend with significance test |
 | `calculate_regional_mean` | Area-weighted regional average |
-| `calculate_bias` | Model bias vs. reference |
-| `calculate_correlation` | Temporal/spatial correlation |
-| `calculate_rmse` | Root mean square error |
+| `calculate_bias` / `calculate_correlation` / `calculate_rmse` | Model evaluation metrics |
+| `detect_extreme_events` | Find threshold exceedance events |
+| `calculate_eof` | Empirical orthogonal functions |
+
+### Multi-Model Ensembles
+| Tool | Description |
+|------|-------------|
+| `load_multi_model_ensemble` | Load several models at once |
+| `calculate_ensemble_statistics` | Ensemble mean, spread and agreement |
+| `compare_scenarios` | Compare SSP scenarios |
+| `calculate_time_of_emergence` | When the signal leaves natural variability |
+| `calculate_model_weights` / `apply_ensemble_weights` / `validate_ensemble_weighting` | Performance-based model weighting |
+| `combine_scenarios_weighted` | Combine scenarios with weights |
 
 ### Climate Indices
 | Tool | Description |
 |------|-------------|
-| `calculate_etccdi_index` | ETCCDI indices (TX90p, Rx5day, CDD, etc.) |
+| `list_climate_indices` | List available indices |
+| `calculate_etccdi_index` / `calculate_batch_etccdi` | ETCCDI indices (TX90p, Rx5day, CDD, etc.) |
 | `analyze_heatwaves` | Heatwave frequency, duration, intensity |
 | `calculate_drought_index` | SPI/SPEI drought indices |
-| `calculate_growing_degree_days` | Agricultural growing degree days |
+| `calculate_growing_degree_days` | Growing degree days |
 
 ### Visualization
 | Tool | Description |
 |------|-------------|
-| `generate_map` | Spatial map visualization |
+| `generate_map` / `generate_country_map` | Spatial maps |
 | `generate_timeseries_plot` | Time series with optional trend |
-| `generate_comparison_map` | Side-by-side model comparison |
+| `generate_comparison_map` | Side-by-side comparison |
 | `generate_taylor_diagram` | Model evaluation diagram |
-| `generate_histogram` | Data distribution histogram |
+| `generate_histogram` | Distribution histogram |
+| `generate_hovmoller` | Time–latitude/longitude diagram |
+| `generate_scenario_fan_chart` / `generate_ensemble_spread_plot` | Scenario and ensemble uncertainty |
 
-## Example Usage
+### MMGIS
+| Tool | Description |
+|------|-------------|
+| `export_climate_geotiff` / `export_climate_geojson` | Export a result as COG or GeoJSON |
+| `push_layer_to_mmgis` | Add the export as an MMGIS map layer |
 
-### With Claude Code or other MCP clients
+The web UI chat can also run custom Python on loaded datasets (`execute_python_code`) in a restricted sandbox.
 
-```
-User: What is the heatwave trend in California under the high emission scenario?
+See [docs/example-prompts.md](docs/example-prompts.md) for prompts to try.
 
-Agent: Let me analyze that for you.
+## Dataset
 
-1. Loading daily maximum temperature data for California from 2015-2100
-   under SSP5-8.5 using the ACCESS-CM2 model...
+**NEX-GDDP-CMIP6** ([NASA NCCS](https://www.nccs.nasa.gov/services/data-collections/land-based-products/nex-gddp-cmip6), [AWS Open Data](https://registry.opendata.aws/nex-gddp-cmip6/))
 
-2. Converting temperature to Celsius...
-
-3. Analyzing heatwaves (days > 90th percentile, minimum 3 consecutive days)...
-
-4. Calculating trend...
-
-Results: California is projected to experience a significant increase in
-heatwave days under SSP5-8.5. The trend shows an increase of approximately
-8.5 heatwave days per decade (p < 0.001). By 2100, the average annual
-heatwave days could increase from ~15 to ~85 days.
-
-[Generated time series plot showing the trend]
-```
-
-## Dataset Information
-
-### NEX-GDDP-CMIP6
-- **Size**: 38 TB
-- **Resolution**: 0.25° x 0.25° (~25 km), Daily
-- **Coverage**: Global (180°W-180°E, 60°S-90°N)
-- **Time Period**: 1950-2100
-- **Scenarios**: Historical, SSP1-2.6, SSP2-4.5, SSP3-7.0, SSP5-8.5
-- **Models**: 35 CMIP6 climate models
-- **Variables**: tas, tasmax, tasmin, pr, hurs, huss, sfcWind, rsds, rlds
-- **Source**: [NASA NCCS](https://www.nccs.nasa.gov/services/data-collections/land-based-products/nex-gddp-cmip6)
+- 38 TB, 0.25° (~25 km), daily, global, 1950–2100
+- Historical, SSP1-2.6, SSP2-4.5, SSP3-7.0, SSP5-8.5
+- 35 CMIP6 models
+- Variables: tas, tasmax, tasmin, pr, hurs, huss, sfcWind, rsds, rlds
 
 ## Configuration
 
-Environment variables:
-- `AZURE_OPENAI_ENDPOINT`: Azure OpenAI resource endpoint URL
-- `AZURE_OPENAI_API_KEY`: Azure OpenAI API key
-- `AZURE_OPENAI_DEPLOYMENT`: Model deployment name (default: `gpt-4o`)
-- `AZURE_OPENAI_API_VERSION`: API version (default: `2024-10-21`)
-- `RCMES_CACHE_DIR`: Directory for result caching (default: system temp)
-- `RCMES_SESSION_TTL`: Session dataset TTL in hours (default: 2)
-- `DASK_SCHEDULER`: Dask scheduler address for distributed computing
+All settings are optional environment variables. `.env.example` lists the ones Docker Compose uses.
+
+| Variable | Purpose |
+|----------|---------|
+| `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_DEPLOYMENT`, `AZURE_OPENAI_API_VERSION` | Azure OpenAI for chat |
+| `GEMINI_API_KEY` (or `GOOGLE_API_KEY`), `GEMINI_MODEL` | Gemini for chat when Azure is not set |
+| `RCMES_API_PORT` | Web UI/API port (default 8502) |
+| `RCMES_CORS_ORIGINS` | Extra allowed browser origins, comma-separated |
+| `RCMES_CACHE_DIR` | Cache directory (default: system temp) |
+| `RCMES_LOG_LEVEL`, `RCMES_LOG_FORMAT` | Logging |
+| `MMGIS_URL`, `MMGIS_EXTERNAL_URL`, `MMGIS_MISSION`, `MMGIS_API_TOKEN` | MMGIS connection |
+| `TITILER_INTERNAL_URL`, `MMGIS_TITILER_EXTERNAL_URL` | TiTiler tile server |
 
 ## Architecture
 
 ```
-Azure AI Foundry / Claude / Other LLM
-           │
-           │ MCP Protocol
-           ▼
-    ┌─────────────────┐
-    │  RCMES-MCP      │
-    │  (FastMCP)      │
-    │  ┌───────────┐  │
-    │  │   Tools   │  │
-    │  │ Resources │  │
-    │  │  Prompts  │  │
-    │  └───────────┘  │
-    └────────┬────────┘
-             │
-    ┌────────┴────────┐
-    │                 │
-    ▼                 ▼
- AWS S3           RCMED
-NEX-GDDP-CMIP6   Observations
+ Claude / MCP client        Web UI (React)        rcmes-chat
+          │                       │                    │
+          │ MCP                   │ HTTP               │
+          ▼                       ▼                    ▼
+   rcmes_mcp.server  ──────  rcmes_mcp.api  ──  Azure OpenAI / Gemini
+   (FastMCP)                 (FastAPI)
+          └───────────┬───────────┘
+                      ▼
+               rcmes_mcp.tools
+                      │
+        ┌─────────────┼──────────────┐
+        ▼             ▼              ▼
+     AWS S3      Reference data   MMGIS + TiTiler
+  NEX-GDDP-CMIP6                  (map layers)
+```
+
+## Repository Layout
+
+```
+src/rcmes_mcp/
+  server.py         MCP server (rcmes-mcp)
+  api.py            FastAPI backend + web UI (rcmes-api)
+  azure_client.py   Terminal chat (rcmes-chat)
+  gemini_client.py  Gemini chat backend
+  tools/            MCP tools (data access, processing, analysis, indices, visualization, MMGIS)
+  resources/        MCP resources (dataset catalogs)
+  prompts/          MCP prompt workflows
+  utils/            S3 access, caching, sessions, validation
+  static/           Built web UI
+web/                React UI source
+scripts/            Stack setup helpers (MMGIS init, local stack, basemap)
+tests/              pytest suite
+docs/               Example prompts
 ```
 
 ## Development
 
 ```bash
-# Install dev dependencies
 pip install -e ".[dev]"
-
-# Run tests
 pytest
-
-# Run linting
 ruff check src/
-
-# Type checking
 mypy src/
 ```
 
 ## Contributing
 
-Interested in contributing? Check out our [CONTRIBUTING.md](CONTRIBUTING.md) guide. We welcome bug reports, feature requests, documentation improvements, and code contributions.
-
-Please read our [Code of Conduct](CODE_OF_CONDUCT.md) and [Governance](GOVERNANCE.md) model before participating.
+See [CONTRIBUTING.md](CONTRIBUTING.md). Please read the [Code of Conduct](CODE_OF_CONDUCT.md) and [Governance](GOVERNANCE.md) model before participating. Report security issues as described in [SECURITY.md](SECURITY.md).
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md) for a list of notable changes to this project.
+See [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
-This project is licensed under the [Apache License 2.0](LICENSE).
+Licensed under the [Apache License 2.0](LICENSE).
 
 Copyright (c) 2025 California Institute of Technology ("Caltech"). U.S. Government sponsorship acknowledged.
 
@@ -285,7 +249,7 @@ Copyright (c) 2025 California Institute of Technology ("Caltech"). U.S. Governme
 - [Model Context Protocol](https://modelcontextprotocol.io/)
 - [Apache Open Climate Workbench](https://climate.apache.org/)
 - [NEX-GDDP-CMIP6 on AWS](https://registry.opendata.aws/nex-gddp-cmip6/)
-- [xclim Climate Indices](https://xclim.readthedocs.io/)
+- [xclim](https://xclim.readthedocs.io/)
 - [ETCCDI Climate Indices](http://etccdi.pacificclimate.org/list_27_indices.shtml)
 
 ## Contact

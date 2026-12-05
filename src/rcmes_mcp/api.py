@@ -139,8 +139,8 @@ app.add_middleware(
         "http://localhost:5173",
         "http://localhost:3000",
         "http://127.0.0.1:5173",
-        "http://localhost:8502",
-        "http://localhost:5173",
+        # Extra origins for a deployed UI, comma-separated
+        *[o.strip() for o in os.environ.get("RCMES_CORS_ORIGINS", "").split(",") if o.strip()],
     ],
     allow_credentials=True,
     allow_methods=["*"],

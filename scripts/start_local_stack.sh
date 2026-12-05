@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Bring up a self-contained local RCMES + MMGIS stack for filming the demo.
+# Bring up a self-contained local RCMES + MMGIS stack (docker compose).
 #
 # Everything runs on this machine, so the GeoTIFF the app exports is reachable
 # by the local TiTiler — which is the thing that breaks if the app is local but
 # MMGIS is remote (the remote TiTiler resolves "localhost" to itself and the
 # pushed layer renders nothing).
 #
-#   ./docs/start_local_demo.sh          bring up, configure basemap, health-check
-#   ./docs/start_local_demo.sh --down   stop the stack
-#   ./docs/start_local_demo.sh --logs   tail the app logs
+#   ./scripts/start_local_stack.sh          bring up, configure basemap, health-check
+#   ./scripts/start_local_stack.sh --down   stop the stack
+#   ./scripts/start_local_stack.sh --logs   tail the app logs
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -104,16 +104,16 @@ echo "==> Seeding the MMGIS mission"
 MMGIS_URL="$MMGIS" MMGIS_API_TOKEN="$TOKEN" python3 scripts/init_mmgis.py >/dev/null 2>&1 || true
 
 echo "==> Applying the NASA GIBS basemap"
-# Same fix as the remote host: the mission renders in EPSG:4326, so the basemap
+# The mission renders in EPSG:4326, so the basemap
 # must serve EPSG:4326 tiles. GIBS does; OpenStreetMap (Web Mercator) does not.
 # Creates the mission if absent (upsert) and installs the GIBS basemap.
 MMGIS_EXTERNAL_URL="$MMGIS" MMGIS_MISSION=climate MMGIS_API_TOKEN="$TOKEN" \
-  python3 docs/fix_mmgis_basemap.py || \
+  python3 scripts/fix_mmgis_basemap.py || \
   echo "    basemap step failed — check that the mission exists, then re-run"
 
 echo
 echo "==> Ready"
 echo "    App    : $APP"
 echo "    MMGIS  : $MMGIS/?mission=climate"
-echo "    Logs   : ./docs/start_local_demo.sh --logs"
-echo "    Stop   : ./docs/start_local_demo.sh --down"
+echo "    Logs   : ./scripts/start_local_stack.sh --logs"
+echo "    Stop   : ./scripts/start_local_stack.sh --down"

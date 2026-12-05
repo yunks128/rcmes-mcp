@@ -587,7 +587,7 @@ def create_azure_client():
     except ImportError:
         raise ValueError(
             "No AZURE_OPENAI_API_KEY set and azure-identity not installed.\n"
-            "Either set AZURE_OPENAI_API_KEY or: pip install azure-identity && az login --use-device-code --tenant <tenant>"
+            "Either set AZURE_OPENAI_API_KEY or: pip install azure-identity && az login --use-device-code"
         )
 
 

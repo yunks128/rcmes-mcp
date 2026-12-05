@@ -171,7 +171,7 @@ docs/create_deck.py
 docs/check_deck.py
 docs/make_*.py
 docs/cut_demo_recording.py
-docs/deploy_to_smirk.sh
+docs/deploy_*.sh
 /*.png
 
 # Runtime kerchunk/subset cache (regenerated on demand)
